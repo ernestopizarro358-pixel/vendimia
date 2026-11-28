@@ -23,6 +23,8 @@ const ITEMS_DUENO = [
 ];
 const SOLO_DUENO = ["/dashboard", "/informes", "/informe/", "/registros", "/finca"];
 const PUBLICAS = ["/entrar"];
+/** Páginas legales: visibles siempre, con o sin sesión. Google las exige para publicar la app. */
+const LEGALES = ["/privacidad", "/terminos"];
 
 const activo = (p: string, it: (typeof ITEMS_DUENO)[number]) =>
   p === it.href || p.startsWith(it.href + "/") || (it.extra ?? []).some((x) => p.startsWith(x));
@@ -78,8 +80,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   // A dónde debe ir cada usuario según su estado y rol
+  const esLegal = LEGALES.includes(pathname);
   let destino: string | null = null;
-  if (estado === "anonimo" && !PUBLICAS.includes(pathname)) destino = "/entrar";
+  if (esLegal) destino = null;
+  else if (estado === "anonimo" && !PUBLICAS.includes(pathname)) destino = "/entrar";
   else if (estado === "sin_finca" && pathname !== "/bienvenida") destino = "/bienvenida";
   else if (estado === "listo") {
     if (pathname === "/" || pathname === "/entrar" || pathname === "/bienvenida") destino = inicioDe(esDueno);
@@ -100,6 +104,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       Enviando {pendientes} {pendientes === 1 ? "mensaje guardado" : "mensajes guardados"}…
     </div>
   ) : null;
+
+  // Privacidad y términos: sin menú, sin sesión y sin esperar a cargarla
+  if (esLegal) {
+    return (
+      <div className="min-h-dvh">
+        <main className="mx-auto w-full max-w-xl px-4 py-8">{children}</main>
+      </div>
+    );
+  }
 
   if (estado === "cargando" || destino) {
     return (

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useSesion } from "@/components/Sesion";
 import { IconoUva } from "@/components/Iconos";
 import { APP_NAME } from "@/lib/config";
@@ -44,6 +45,18 @@ export default function Entrar() {
 
       <p className="mt-8 text-sm text-stone-500">
         Después de entrar eliges si eres <b>dueño</b> (creas tu finca) o <b>campesino</b> (te unes con el código que te da el dueño).
+      </p>
+
+      <p className="mt-6 text-xs text-stone-400">
+        Al entrar aceptas los{" "}
+        <Link href="/terminos" className="underline">
+          términos
+        </Link>{" "}
+        y la{" "}
+        <Link href="/privacidad" className="underline">
+          política de privacidad
+        </Link>
+        .
       </p>
     </div>
   );

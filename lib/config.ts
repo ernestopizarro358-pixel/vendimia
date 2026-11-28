@@ -4,6 +4,9 @@ export const KG_POR_CAJA = 28;
 export const PRODUCTOR = "Donetson";
 export const FINCA = "Finca Donetson — Valle de Tarija";
 
+/** Correo público de contacto: aparece en /privacidad, /terminos y en la pantalla de Google. */
+export const CONTACTO = "ernestopizarro358@gmail.com";
+
 export const TIPOS = ["cosecha", "entrega", "perdida", "nota"] as const;
 export const CAUSAS = ["granizo", "helada", "lluvia", "plaga", "otro"] as const;
 
