@@ -1,5 +1,6 @@
 import { db } from "@/lib/supabase";
 import { errorJson, mensajeDb } from "@/lib/api";
+import { requerir } from "@/lib/auth";
 import { hoyLaPaz } from "@/lib/cantidades";
 import { KG_POR_CAJA } from "@/lib/config";
 
@@ -9,30 +10,33 @@ function dia(offset: number) {
   return d.toISOString().slice(0, 10);
 }
 
-/** POST /api/seed — borra todo y vuelve a cargar los datos de ejemplo (para ensayar la demo). */
-export async function POST() {
+/** POST /api/seed — (solo dueño) borra los datos de SU finca y carga datos de ejemplo para la demo. */
+export async function POST(req: Request) {
+  const c = await requerir(req, "dueno");
+  if (c instanceof Response) return c;
+  const finca_id = c.finca.id;
   try {
     const sb = db();
     for (const t of ["eventos", "bodegas", "parcelas"]) {
-      const { error } = await sb.from(t).delete().not("id", "is", null);
+      const { error } = await sb.from(t).delete().eq("finca_id", finca_id);
       if (error) throw error;
     }
     const { data: parcelas, error: ep } = await sb
       .from("parcelas")
       .insert([
-        { nombre: "Norte", hectareas: 2.5, cajas_estimadas: 500 },
-        { nombre: "Sur", hectareas: 2.4, cajas_estimadas: 480 },
-        { nombre: "Este", hectareas: 2.2, cajas_estimadas: 450 },
+        { finca_id, nombre: "Norte", hectareas: 2.5, cajas_estimadas: 500 },
+        { finca_id, nombre: "Sur", hectareas: 2.4, cajas_estimadas: 480 },
+        { finca_id, nombre: "Este", hectareas: 2.2, cajas_estimadas: 450 },
       ])
-      .select("*");
+      .select("id, nombre");
     if (ep) throw ep;
     const { data: bodegas, error: eb } = await sb
       .from("bodegas")
       .insert([
-        { nombre: "Bodega El Valle", fecha_entrega_acordada: dia(5), cajas_comprometidas: 800 },
-        { nombre: "Bodega Los Andes", fecha_entrega_acordada: dia(12), cajas_comprometidas: 500 },
+        { finca_id, nombre: "Bodega El Valle", fecha_entrega_acordada: dia(5), cajas_comprometidas: 800 },
+        { finca_id, nombre: "Bodega Los Andes", fecha_entrega_acordada: dia(12), cajas_comprometidas: 500 },
       ])
-      .select("*");
+      .select("id, nombre");
     if (eb) throw eb;
 
     const P = (n: string) => parcelas!.find((p) => p.nombre === n)!.id as string;
@@ -41,8 +45,9 @@ export async function POST() {
       d: number, tipo: string, cajas: number | null, transcripcion: string, resumen: string,
       extra: Record<string, unknown> = {}
     ) => ({
-      fecha: dia(d), tipo, cajas, kilos: cajas == null ? null : cajas * KG_POR_CAJA, transcripcion, resumen,
-      registrado_por: "Campesino", parcela_id: null, bodega_id: null, causa: null, porcentaje_perdida: null, ...extra,
+      finca_id, fecha: dia(d), tipo, cajas, kilos: cajas == null ? null : cajas * KG_POR_CAJA, transcripcion, resumen,
+      registrado_por: "Juan (campesino)", parcela_id: null, bodega_id: null, causa: null, porcentaje_perdida: null,
+      estado: "confirmado", origen: "ejemplo", ...extra,
     });
 
     const { error: ee } = await sb.from("eventos").insert([

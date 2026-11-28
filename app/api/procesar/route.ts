@@ -1,7 +1,9 @@
-import { cargarCatalogos } from "@/lib/supabase";
+import { db, cargarCatalogos } from "@/lib/supabase";
 import { extraerConGemini } from "@/lib/gemini";
 import { hoyLaPaz, normalizarEventos } from "@/lib/cantidades";
 import { errorJson, mensajeDb } from "@/lib/api";
+import { requerir } from "@/lib/auth";
+import { esFecha, limpiarEvento } from "@/lib/validar";
 
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // límite de cuerpo en Vercel ≈ 4,5 MB
 
@@ -19,7 +21,23 @@ function normalizarMime(tipo: string): string {
   return mapa[base] ?? (base || "audio/wav");
 }
 
+/** Fecha de referencia: la del día en que se grabó (audios guardados sin señal), con límites razonables. */
+function fechaReferencia(x: unknown): string {
+  const hoy = hoyLaPaz();
+  if (!esFecha(x)) return hoy;
+  const dias = (Date.parse(hoy) - Date.parse(x)) / 86400000;
+  return dias >= 0 && dias <= 60 ? x : hoy;
+}
+
+/**
+ * POST /api/procesar (FormData: audio | texto, opcional: hoy, guardar=1, client_id)
+ * - Normal: devuelve los eventos para que el usuario los confirme.
+ * - guardar=1 (audios grabados sin señal): los guarda directamente como "por revisar".
+ */
 export async function POST(req: Request) {
+  const c = await requerir(req);
+  if (c instanceof Response) return c;
+
   let form: FormData;
   try {
     form = await req.formData();
@@ -31,10 +49,12 @@ export async function POST(req: Request) {
   const audio = form.get("audio");
   const hayAudio = audio instanceof Blob && audio.size > 0;
   if (!texto && !hayAudio) return errorJson("Envía un audio o escribe lo que pasó.", 400);
+  const guardar = form.get("guardar") === "1";
+  const clientId = String(form.get("client_id") ?? "").slice(0, 80) || null;
 
   let catalogos;
   try {
-    catalogos = await cargarCatalogos();
+    catalogos = await cargarCatalogos(c.finca.id);
   } catch (e) {
     return errorJson(mensajeDb(e), 500, e);
   }
@@ -48,27 +68,43 @@ export async function POST(req: Request) {
     audioPayload = { base64: Buffer.from(await blob.arrayBuffer()).toString("base64"), mimeType };
   }
 
-  const hoy = hoyLaPaz();
+  const hoy = fechaReferencia(form.get("hoy"));
+  let r;
   try {
-    const r = await extraerConGemini({
+    r = await extraerConGemini({
       audio: audioPayload,
       texto: audioPayload ? undefined : texto,
       parcelas: catalogos.parcelas,
       bodegas: catalogos.bodegas,
       hoy,
     });
-    const eventos = normalizarEventos(r.eventos, catalogos.parcelas, catalogos.bodegas, hoy);
-    return Response.json({
-      transcripcion: r.transcripcion || texto,
-      eventos,
-      modelo: r.modelo,
-      hoy,
-      parcelas: catalogos.parcelas,
-      bodegas: catalogos.bodegas,
-    });
   } catch (e) {
     const status = (e as { status?: number })?.status;
     if (status === 429) return errorJson("La IA está saturada en este momento. Espera unos segundos e inténtalo de nuevo.", 503, e);
     return errorJson("La IA no pudo procesar el mensaje. Inténtalo de nuevo o escríbelo en el campo de texto.", 502, e);
   }
+  const eventos = normalizarEventos(r.eventos, catalogos.parcelas, catalogos.bodegas, hoy);
+  const transcripcion = r.transcripcion || texto;
+
+  if (!guardar) {
+    return Response.json({ transcripcion, eventos, modelo: r.modelo, hoy, parcelas: catalogos.parcelas, bodegas: catalogos.bodegas });
+  }
+
+  // Guardado directo (sincronización sin conexión): nunca se pierde el mensaje.
+  const lista = eventos.length > 0 ? eventos : [{ ...limpiarEvento({ tipo: "nota", fecha: hoy }), resumen: "Mensaje de campo (revisar)" }];
+  const filas = lista.map((e, i) => ({
+    ...limpiarEvento(e as unknown as Record<string, unknown>),
+    finca_id: c.finca.id,
+    user_id: c.userId,
+    registrado_por: c.miembro.nombre ?? c.nombre,
+    transcripcion,
+    estado: "por_revisar",
+    origen: hayAudio ? "audio-sin-señal" : "texto-sin-señal",
+    client_id: clientId ? `${clientId}:${i}` : null,
+  }));
+  const { data, error } = clientId
+    ? await db().from("eventos").upsert(filas, { onConflict: "client_id", ignoreDuplicates: true }).select("*")
+    : await db().from("eventos").insert(filas).select("*");
+  if (error) return errorJson(mensajeDb(error), 500, error);
+  return Response.json({ transcripcion, eventos: data, guardado: true }, { status: 201 });
 }

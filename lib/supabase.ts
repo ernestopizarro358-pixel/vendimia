@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "./env";
 
-// Solo se usa desde API routes (servidor). El navegador nunca habla con Supabase.
+// Solo se usa desde API routes (servidor), con la secret key.
+// El navegador usa Supabase únicamente para iniciar sesión con Google.
 let client: SupabaseClient | null = null;
 
 export function db(): SupabaseClient {
@@ -15,10 +16,10 @@ export function db(): SupabaseClient {
   return client;
 }
 
-export async function cargarCatalogos() {
+export async function cargarCatalogos(fincaId: string) {
   const [p, b] = await Promise.all([
-    db().from("parcelas").select("*").order("nombre"),
-    db().from("bodegas").select("*").order("fecha_entrega_acordada"),
+    db().from("parcelas").select("id, nombre, hectareas, cajas_estimadas").eq("finca_id", fincaId).order("nombre"),
+    db().from("bodegas").select("id, nombre, fecha_entrega_acordada, cajas_comprometidas").eq("finca_id", fincaId).order("fecha_entrega_acordada"),
   ]);
   if (p.error) throw p.error;
   if (b.error) throw b.error;
