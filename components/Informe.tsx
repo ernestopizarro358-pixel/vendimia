@@ -7,6 +7,7 @@ import { APP_NAME, CAUSA_LABEL, KG_POR_CAJA } from "@/lib/config";
 import { fmtFecha, fmtNum, fmtPct, hoyLocal } from "@/lib/formato";
 import { Cargando, ErrorCarga } from "./Estado";
 import { IconoImprimir } from "./Iconos";
+import { costoBs, fmtBs, kilosDe, TARIFA_BS_POR_TONELADA } from "@/lib/tarifa";
 
 const kg = (cajas: number) => Math.round(cajas * KG_POR_CAJA);
 const th = "border border-stone-300 px-2 py-1.5";
@@ -54,6 +55,7 @@ export function Informe({ bodegaId }: { bodegaId: string }) {
   const pctEntregado = sb.comprometido > 0 ? (sb.entregado / sb.comprometido) * 100 : 0;
   const porRevisar = datos.eventos.filter((e) => e.estado === "por_revisar").length;
   const fechas = datos.eventos.map((e) => e.fecha).sort();
+  const kgEntregados = sb.entregas.reduce((t, e) => t + kilosDe(e), 0);
 
   return (
     <div>
@@ -247,6 +249,14 @@ export function Informe({ bodegaId }: { bodegaId: string }) {
               </tbody>
             </table>
           )}
+        </section>
+
+        <section className="evitar-corte mt-5 rounded-lg border border-stone-300 p-3">
+          <Titulo>Servicio de registro Vendimia</Titulo>
+          <p>
+            Uva entregada a {bodega.nombre}: <b>{fmtNum(Math.round(kgEntregados))} kg</b> ({fmtNum(Math.round(kgEntregados / 100) / 10)} t) ×{" "}
+            {TARIFA_BS_POR_TONELADA} Bs/t = <b>{fmtBs(costoBs(kgEntregados))}</b>. Se incluye en la factura mensual consolidada a la bodega.
+          </p>
         </section>
 
         <p className="mt-5 text-xs text-stone-600">
