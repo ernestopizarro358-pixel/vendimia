@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from "@google/genai";
 import { KG_POR_CAJA } from "./config";
+import { env } from "./env";
 import type { Bodega, Parcela } from "./types";
 
 const SCHEMA: Schema = {
@@ -72,8 +73,8 @@ const enfriamiento = new Map<string, number>();
 const ENFRIAMIENTO_MS = 120_000;
 
 function modelos(): string[] {
-  const principal = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-  const respaldo = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.6-flash,gemini-3.5-flash-lite")
+  const principal = env("GEMINI_MODEL") || "gemini-3.8-flash";
+  const respaldo = (env("GEMINI_FALLBACK_MODELS") || "gemini-3.6-flash,gemini-3.5-flash-lite")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
@@ -90,7 +91,7 @@ export async function extraerConGemini(opts: {
   bodegas: Bodega[];
   hoy: string;
 }): Promise<ResultadoIA> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = env("GEMINI_API_KEY");
   if (!apiKey) throw new Error("Falta GEMINI_API_KEY en el servidor.");
   const ai = new GoogleGenAI({ apiKey });
   const prompt = construirPrompt({ esAudio: !!opts.audio, parcelas: opts.parcelas, bodegas: opts.bodegas, hoy: opts.hoy, texto: opts.texto });
