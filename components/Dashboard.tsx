@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useDatos } from "@/lib/useDatos";
+import { AvisoCopia, useDatos } from "@/lib/useDatos";
 import { calcularStats } from "@/lib/stats";
-import { CAUSA_LABEL, FINCA, PRODUCTOR } from "@/lib/config";
+import { CAUSA_LABEL } from "@/lib/config";
 import { diasHasta, fmtCajas, fmtFecha, fmtKg, fmtNum, fmtPct, fmtT, textoDias } from "@/lib/formato";
 import { Cargando, ErrorCarga } from "./Estado";
 import { ListaRegistros } from "./ListaRegistros";
@@ -34,19 +34,42 @@ function Seccion({ titulo, children, accion }: { titulo: string; children: React
 }
 
 export function Dashboard() {
-  const { datos, error, cargando, recargar } = useDatos();
+  const { datos, error, cargando, recargar, copiaDel } = useDatos();
   if (cargando && !datos) return <Cargando />;
   if (error && !datos) return <ErrorCarga mensaje={error} reintentar={recargar} />;
   if (!datos) return null;
   const s = calcularStats(datos);
+  const porRevisar = datos.eventos.filter((e) => e.estado === "por_revisar").length;
+
+  if (datos.parcelas.length === 0 && datos.bodegas.length === 0 && datos.eventos.length === 0) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 text-center">
+        <h1 className="text-3xl font-black text-vino-900">¡Bienvenido a {datos.finca?.nombre}!</h1>
+        <p className="text-lg text-stone-700">Para empezar, en 3 pasos:</p>
+        <ol className="space-y-3 text-left">
+          <li className="tarjeta"><b>1.</b> Agrega tus <b>parcelas</b> y las <b>bodegas</b> con las que trabajas.</li>
+          <li className="tarjeta"><b>2.</b> Comparte el <b>código {datos.finca?.codigo}</b> y la clave con tus campesinos.</li>
+          <li className="tarjeta"><b>3.</b> Ellos graban lo que pasa cada día y aquí ves todo, listo para el informe.</li>
+        </ol>
+        <Link href="/finca" className="btn-primario w-full py-4 text-lg">Configurar mi finca</Link>
+        <p className="text-sm text-stone-500">¿Solo quieres probar? En «Mi finca» puedes cargar datos de ejemplo.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
+      <AvisoCopia fecha={copiaDel} />
+      {porRevisar > 0 && (
+        <Link href="/registros" className="block rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 font-semibold text-amber-900">
+          {porRevisar === 1 ? "1 registro llegó" : `${porRevisar} registros llegaron`} sin señal y {porRevisar === 1 ? "espera" : "esperan"} tu revisión →
+        </Link>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black text-vino-900 md:text-3xl">Temporada de vendimia</h1>
           <p className="text-stone-600">
-            {FINCA} · Productor: {PRODUCTOR}
+            {datos.finca?.nombre} · Productor: {datos.finca?.productor}
           </p>
         </div>
         <div className="flex gap-2">

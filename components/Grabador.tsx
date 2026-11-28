@@ -1,15 +1,16 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { aWav16k, mensajeErrorMic, mimeSoportado } from "@/lib/audio";
-import { fmtCajas, hoyLocal } from "@/lib/formato";
+import { fmtCajas, fmtFecha, hoyLocal } from "@/lib/formato";
 import { TIPO_LABEL } from "@/lib/config";
-import type { Bodega, EventoBorrador, Parcela } from "@/lib/types";
+import { api, ErrorApi } from "@/lib/supabaseBrowser";
+import { alCambiarCola, encolar, listarPendientes, quitarPendiente, sincronizar, type Pendiente } from "@/lib/cola";
+import type { Bodega, Evento, EventoBorrador, Parcela } from "@/lib/types";
 import { IconoCheck, IconoMic, IconoStop } from "./Iconos";
 import { COLOR_TIPO, TarjetaEvento } from "./TarjetaEvento";
-import { useRol } from "./Rol";
+import { useSesion } from "./Sesion";
 
-type Estado = "listo" | "grabando" | "procesando" | "confirmar" | "guardando" | "guardado";
+type Estado = "listo" | "grabando" | "procesando" | "confirmar" | "guardando" | "guardado" | "en_telefono";
 const MAX_SEG = 90;
 
 const EJEMPLOS = [
@@ -30,8 +31,10 @@ const nuevoEvento = (): EventoBorrador => ({
   resumen: "",
 });
 
+type Mensaje = { audio?: Blob; mimeType?: string; texto?: string };
+
 export function Grabador() {
-  const { rol } = useRol();
+  const { esDueno } = useSesion();
   const [estado, setEstado] = useState<Estado>("listo");
   const [error, setError] = useState<string | null>(null);
   const [segundos, setSegundos] = useState(0);
@@ -41,10 +44,13 @@ export function Grabador() {
   const [parcelas, setParcelas] = useState<Parcela[]>([]);
   const [bodegas, setBodegas] = useState<Bodega[]>([]);
   const [guardados, setGuardados] = useState<EventoBorrador[]>([]);
+  const [recargaEnvios, setRecargaEnvios] = useState(0);
 
   const recRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mensajeRef = useRef<Mensaje | null>(null); // el último audio/texto, por si hay que guardarlo sin señal
+  const clientIdRef = useRef<string>("");
 
   useEffect(() => () => limpiar(), []);
 
@@ -85,7 +91,7 @@ export function Grabador() {
     rec.onstop = () => {
       limpiar();
       const tipo = rec.mimeType || mime || "audio/webm";
-      enviarAudio(new Blob(trozos, { type: tipo }));
+      prepararAudio(new Blob(trozos, { type: tipo }));
     };
     rec.start(250);
     recRef.current = rec;
@@ -107,24 +113,21 @@ export function Grabador() {
     recRef.current = null;
   }
 
-  async function enviarAudio(blob: Blob) {
+  async function prepararAudio(blob: Blob) {
     setEstado("procesando");
     if (blob.size < 2000) {
       setEstado("listo");
       setError("No se grabó nada. Graba unos segundos y habla cerca del teléfono.");
       return;
     }
-    const fd = new FormData();
+    let msg: Mensaje;
     try {
-      const wav = await aWav16k(blob);
-      fd.append("audio", wav, "audio.wav");
-      fd.append("mimeType", "audio/wav");
+      msg = { audio: await aWav16k(blob), mimeType: "audio/wav" };
     } catch {
       // Si el navegador no puede convertir, se envía el original (webm/mp4).
-      fd.append("audio", blob, blob.type.includes("mp4") ? "audio.m4a" : "audio.webm");
-      fd.append("mimeType", blob.type);
+      msg = { audio: blob, mimeType: blob.type };
     }
-    await procesar(fd);
+    await procesar(msg);
   }
 
   async function enviarTexto() {
@@ -134,30 +137,45 @@ export function Grabador() {
     }
     setError(null);
     setEstado("procesando");
-    const fd = new FormData();
-    fd.append("texto", texto.trim());
-    await procesar(fd);
+    await procesar({ texto: texto.trim() });
   }
 
-  async function procesar(fd: FormData) {
-    if (!navigator.onLine) {
-      setEstado("listo");
-      setError("Sin conexión a internet. Conéctate e inténtalo de nuevo.");
-      return;
-    }
+  /** Guarda el mensaje en el teléfono para enviarlo cuando vuelva la señal. */
+  async function guardarEnTelefono(msg: Mensaje) {
     try {
-      const r = await fetch("/api/procesar", { method: "POST", body: fd });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || "La IA no pudo procesar el mensaje.");
+      await encolar(msg);
+      setEstado("en_telefono");
+      setTexto("");
+    } catch {
+      setEstado("listo");
+      setError("No hay señal y no se pudo guardar en el teléfono. Inténtalo de nuevo.");
+    }
+  }
+
+  async function procesar(msg: Mensaje) {
+    mensajeRef.current = msg;
+    clientIdRef.current = crypto.randomUUID();
+    if (!navigator.onLine) return guardarEnTelefono(msg);
+    const fd = new FormData();
+    if (msg.audio) {
+      fd.append("audio", msg.audio, msg.mimeType?.includes("wav") ? "audio.wav" : "audio.webm");
+      fd.append("mimeType", msg.mimeType ?? msg.audio.type);
+    } else fd.append("texto", msg.texto ?? "");
+    fd.append("hoy", hoyLocal());
+    try {
+      const j = await api<{ transcripcion: string; eventos: EventoBorrador[]; parcelas: Parcela[]; bodegas: Bodega[] }>("/api/procesar", {
+        method: "POST",
+        body: fd,
+      });
       setTranscripcion(j.transcripcion ?? "");
       setEventos(j.eventos ?? []);
       setParcelas(j.parcelas ?? []);
       setBodegas(j.bodegas ?? []);
       setEstado("confirmar");
     } catch (e) {
+      if ((e as ErrorApi).sinConexion) return guardarEnTelefono(msg);
       setEstado("listo");
-      const msg = (e as Error).message;
-      setError(msg === "Failed to fetch" ? "No se pudo conectar con el servidor. Revisa tu conexión." : msg);
+      setError((e as Error).message);
     }
   }
 
@@ -170,20 +188,24 @@ export function Grabador() {
     setError(null);
     setEstado("guardando");
     try {
-      const r = await fetch("/api/eventos", {
+      await api("/api/eventos", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ eventos: validos, transcripcion, registrado_por: rol ?? "Campesino" }),
+        body: JSON.stringify({
+          eventos: validos,
+          transcripcion,
+          client_id: clientIdRef.current,
+          origen: mensajeRef.current?.audio ? "audio" : "texto",
+        }),
       });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || "No se pudo guardar.");
       setGuardados(validos);
       setEstado("guardado");
       setTexto("");
+      setRecargaEnvios((n) => n + 1);
     } catch (e) {
+      // Se cortó la señal justo al guardar: el mensaje original se guarda en el teléfono.
+      if ((e as ErrorApi).sinConexion && mensajeRef.current) return guardarEnTelefono(mensajeRef.current);
       setEstado("confirmar");
-      const msg = (e as Error).message;
-      setError(msg === "Failed to fetch" ? "Sin conexión: no se pudo guardar. Inténtalo de nuevo." : msg);
+      setError((e as Error).message);
     }
   }
 
@@ -194,16 +216,36 @@ export function Grabador() {
     setError(null);
   }
 
+  // ---------- Pantalla: guardado en el teléfono (sin señal) ----------
+  if (estado === "en_telefono") {
+    return (
+      <div className="text-center">
+        <div className="mx-auto mt-6 flex h-28 w-28 items-center justify-center rounded-full bg-amber-500 text-white shadow-lg">
+          <IconoCheck className="h-16 w-16" />
+        </div>
+        <h1 className="mt-5 text-3xl font-black text-amber-800">Guardado en el teléfono</h1>
+        <p className="mt-2 text-lg text-stone-700">
+          No hay señal ahora. Tu mensaje está a salvo y <b>se enviará solo</b> cuando vuelva la señal. No hace falta hacer nada más.
+        </p>
+        <button onClick={reiniciar} className="btn-primario mt-6 w-full py-4 text-lg">
+          <IconoMic /> Grabar otro
+        </button>
+        <MisEnvios recarga={recargaEnvios} />
+      </div>
+    );
+  }
+
   // ---------- Pantalla: guardado ----------
   if (estado === "guardado") {
     return (
-      <div className="mx-auto max-w-xl text-center">
+      <div className="text-center">
         <div className="mx-auto mt-6 flex h-28 w-28 items-center justify-center rounded-full bg-hoja-600 text-white shadow-lg">
           <IconoCheck className="h-16 w-16" />
         </div>
         <h1 className="mt-5 text-3xl font-black text-hoja-800">¡Guardado!</h1>
         <p className="mt-1 text-lg text-stone-700">
           {guardados.length === 1 ? "Se registró 1 evento." : `Se registraron ${guardados.length} eventos.`}
+          {!esDueno && " El dueño ya lo puede ver."}
         </p>
         <ul className="mt-5 space-y-2 text-left">
           {guardados.map((e, i) => (
@@ -216,9 +258,6 @@ export function Grabador() {
         <button onClick={reiniciar} className="btn-primario mt-6 w-full py-4 text-lg">
           <IconoMic /> Grabar otro
         </button>
-        <Link href="/dashboard" className="btn-borde mt-3 w-full">
-          Ver dashboard
-        </Link>
       </div>
     );
   }
@@ -281,7 +320,7 @@ export function Grabador() {
   return (
     <div className="mx-auto flex max-w-xl flex-col items-center text-center">
       <h1 className="text-2xl font-black text-vino-900 md:text-3xl">¿Qué pasó hoy en la finca?</h1>
-      <p className="mt-1 text-stone-600">Toca el botón y cuéntalo con tu voz.</p>
+      <p className="mt-1 text-stone-600">Toca el botón y cuéntalo con tu voz. Funciona aunque no haya señal.</p>
 
       <button
         onClick={grabando ? detener : empezar}
@@ -298,9 +337,7 @@ export function Grabador() {
         ) : (
           <IconoMic className="h-24 w-24" />
         )}
-        <span className="mt-2 text-lg font-bold">
-          {procesando ? "Entendiendo…" : grabando ? "Toca para terminar" : "Toca para grabar"}
-        </span>
+        <span className="mt-2 text-lg font-bold">{procesando ? "Entendiendo…" : grabando ? "Toca para terminar" : "Toca para grabar"}</span>
       </button>
 
       <div className="mt-5 h-14" aria-live="polite">
@@ -339,10 +376,88 @@ export function Grabador() {
           disabled={grabando || procesando}
         />
         <button onClick={enviarTexto} disabled={grabando || procesando} className="btn-primario mt-3 w-full">
-          Procesar texto
+          Enviar texto
         </button>
       </div>
+
+      <MisEnvios recarga={recargaEnvios} />
     </div>
+  );
+}
+
+/** Lo que el usuario mandó: pendientes en el teléfono + últimos registros guardados. */
+function MisEnvios({ recarga }: { recarga: number }) {
+  const [pendientes, setPendientes] = useState<Pendiente[]>([]);
+  const [recientes, setRecientes] = useState<Evento[] | null>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  const cargar = useCallback(async () => {
+    setPendientes(await listarPendientes());
+    try {
+      const j = await api<{ eventos: Evento[] }>("/api/eventos");
+      setRecientes(j.eventos.slice(0, 8));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    cargar();
+    return alCambiarCola(cargar);
+  }, [cargar, recarga]);
+
+  async function enviarAhora() {
+    setEnviando(true);
+    await sincronizar().catch(() => {});
+    await cargar();
+    setEnviando(false);
+  }
+
+  if (pendientes.length === 0 && !recientes?.length) return null;
+  return (
+    <section className="mt-8 w-full text-left">
+      <h2 className="text-lg font-black text-vino-900">Mis envíos</h2>
+      {pendientes.length > 0 && (
+        <div className="tarjeta mt-2 border-amber-300 bg-amber-50">
+          <p className="font-bold text-amber-900">
+            {pendientes.length} {pendientes.length === 1 ? "mensaje guardado" : "mensajes guardados"} en el teléfono
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-amber-900">
+            {pendientes.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2">
+                <span>
+                  {p.audio ? "🎤 Audio" : `✍️ “${(p.texto ?? "").slice(0, 40)}”`} · {fmtFecha(p.fecha)}
+                  {p.ultimoError && <span className="block text-xs text-red-700">{p.ultimoError}</span>}
+                </span>
+                {p.intentos > 2 && (
+                  <button
+                    className="text-xs font-bold text-red-700 underline"
+                    onClick={() => confirm("¿Borrar este mensaje sin enviarlo?") && quitarPendiente(p.id)}
+                  >
+                    Borrar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <button onClick={enviarAhora} disabled={enviando} className="btn-borde mt-3 w-full py-2 text-sm">
+            {enviando ? "Enviando…" : "Enviar ahora"}
+          </button>
+        </div>
+      )}
+      {recientes && recientes.length > 0 && (
+        <ul className="mt-2 space-y-2">
+          {recientes.map((e) => (
+            <li key={e.id} className={`tarjeta border-l-8 py-3 ${COLOR_TIPO[e.tipo].borde}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">{e.resumen || TIPO_LABEL[e.tipo]}</span>
+                <span className="shrink-0 text-sm text-stone-500">{fmtFecha(e.fecha)}</span>
+              </div>
+              {e.estado === "por_revisar" && <span className="text-xs font-bold text-amber-700">Enviado sin señal · el dueño lo revisará</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

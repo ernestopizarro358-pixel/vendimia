@@ -4,9 +4,11 @@ import { CAUSA_LABEL, TIPO_LABEL } from "@/lib/config";
 import { fmtCajas, fmtFecha, fmtKg } from "@/lib/formato";
 import type { Datos, Evento, EventoBorrador } from "@/lib/types";
 import { COLOR_TIPO, TarjetaEvento } from "./TarjetaEvento";
+import { api } from "@/lib/supabaseBrowser";
 
 const FILTROS = [
   { v: "todos", l: "Todos" },
+  { v: "por_revisar", l: "Por revisar" },
   { v: "cosecha", l: "Cosechas" },
   { v: "entrega", l: "Entregas" },
   { v: "perdida", l: "Pérdidas" },
@@ -20,7 +22,9 @@ export function ListaRegistros({ datos, recargar, limite }: { datos: Datos; reca
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lista = datos.eventos.filter((e) => filtro === "todos" || e.tipo === filtro);
+  const lista = datos.eventos.filter(
+    (e) => filtro === "todos" || e.tipo === filtro || (filtro === "por_revisar" && e.estado === "por_revisar")
+  );
   const visibles = limite ? lista.slice(0, limite) : lista;
   const nombreP = (id: string | null) => datos.parcelas.find((p) => p.id === id)?.nombre;
   const nombreB = (id: string | null) => datos.bodegas.find((b) => b.id === id)?.nombre;
@@ -39,9 +43,7 @@ export function ListaRegistros({ datos, recargar, limite }: { datos: Datos; reca
     setOcupado(true);
     setError(null);
     try {
-      const r = await fetch(`/api/eventos/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(borrador) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || "No se pudo guardar el cambio.");
+      await api(`/api/eventos/${id}`, { method: "PATCH", body: JSON.stringify(borrador) });
       setEditando(null);
       recargar();
     } catch (e) {
@@ -56,9 +58,20 @@ export function ListaRegistros({ datos, recargar, limite }: { datos: Datos; reca
     setOcupado(true);
     setError(null);
     try {
-      const r = await fetch(`/api/eventos/${e.id}`, { method: "DELETE" });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || "No se pudo borrar.");
+      await api(`/api/eventos/${e.id}`, { method: "DELETE" });
+      recargar();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function aprobar(e: Evento) {
+    setOcupado(true);
+    setError(null);
+    try {
+      await api(`/api/eventos/${e.id}`, { method: "PATCH", body: JSON.stringify({ estado: "confirmado" }) });
       recargar();
     } catch (err) {
       setError((err as Error).message);
@@ -107,8 +120,13 @@ export function ListaRegistros({ datos, recargar, limite }: { datos: Datos; reca
                 {e.causa && <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-bold text-red-700">{CAUSA_LABEL[e.causa]}</span>}
                 <span className="text-sm font-semibold text-stone-500">{fmtFecha(e.fecha)}</span>
                 <span className="text-sm text-stone-500">
-                  {[nombreP(e.parcela_id) && `Parcela ${nombreP(e.parcela_id)}`, nombreB(e.bodega_id)].filter(Boolean).join(" · ")}
+                  {[nombreP(e.parcela_id) && `Parcela ${nombreP(e.parcela_id)}`, nombreB(e.bodega_id), e.registrado_por && `por ${e.registrado_por}`]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
+                {e.estado === "por_revisar" && (
+                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">Por revisar · llegó sin señal</span>
+                )}
               </div>
               <div className="mt-1.5 flex items-baseline justify-between gap-3">
                 <p className="font-bold text-stone-900">{e.resumen || TIPO_LABEL[e.tipo]}</p>
@@ -121,6 +139,11 @@ export function ListaRegistros({ datos, recargar, limite }: { datos: Datos; reca
               </div>
               {e.transcripcion && <p className="mt-1 line-clamp-2 text-sm italic text-stone-600">“{e.transcripcion}”</p>}
               <div className="mt-2 flex gap-2">
+                {e.estado === "por_revisar" && (
+                  <button className="rounded-lg bg-hoja-700 px-3 py-1.5 text-sm font-bold text-white" onClick={() => aprobar(e)} disabled={ocupado}>
+                    ✓ Aprobar
+                  </button>
+                )}
                 <button className="rounded-lg px-3 py-1.5 text-sm font-bold text-vino-700 hover:bg-vino-50" onClick={() => editar(e)} disabled={ocupado}>
                   Editar
                 </button>

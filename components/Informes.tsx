@@ -19,6 +19,12 @@ export function Informes() {
       <p className="mb-5 text-stone-600">
         Genera el respaldo para entregar junto con la uva: cosecha, entregas y pérdidas documentadas. Se imprime o se guarda como PDF.
       </p>
+      {s.porBodega.length === 0 && (
+        <div className="tarjeta text-center">
+          <p className="font-bold">Todavía no agregaste bodegas.</p>
+          <Link href="/finca" className="btn-primario mt-3">Agregar bodegas</Link>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         {s.porBodega.map(({ bodega, comprometido, entregado }) => (
           <div key={bodega.id} className="tarjeta flex flex-col">
