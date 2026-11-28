@@ -131,7 +131,7 @@ export async function extraerConGemini(opts: {
   // Peticiones escalonadas: si el modelo principal no responde en HEDGE_MS (o falla),
   // se lanza el siguiente en paralelo. Gana la primera respuesta válida.
   const lista = modelos();
-  const HEDGE_MS = 7000;
+  const HEDGE_MS = 4000;
   const TOTAL_MS = 45000;
   return new Promise<ResultadoIA>((resolve, reject) => {
     const controles: AbortController[] = [];

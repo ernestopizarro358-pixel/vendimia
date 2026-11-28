@@ -41,4 +41,4 @@ Registro de cosecha de uva por voz para productores de Tarija (Bolivia). El camp
 2. Antes de enviarlo, lo convierte a WAV mono de 16 kHz con Web Audio API, un formato que Gemini acepta siempre. Si la conversión falla, envía el archivo original.
 3. El servidor llama a Gemini con un esquema JSON (transcripción y lista de eventos) y le pasa las parcelas, las bodegas, la fecha de hoy y la regla de 28 kg por caja.
 4. El servidor normaliza el resultado: busca parcela y bodega por nombre, completa cajas ↔ kilos y calcula las pérdidas por porcentaje con las cajas estimadas de la parcela. Nunca inventa números.
-5. Si un modelo devuelve 503 o tarda más de 7 s, se lanza en paralelo el siguiente modelo de respaldo, y gana la primera respuesta.
+5. Si un modelo devuelve 503 o tarda más de 4 s, se lanza en paralelo el siguiente modelo de respaldo, y gana la primera respuesta. Los modelos que fallan se saltan durante 2 minutos.
